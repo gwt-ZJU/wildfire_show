@@ -1,0 +1,1077 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>野火 NAIP 灾前/灾后对比 · USGS 损毁点</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --panel: #1B1815;
+    --panel-edge: #35302a;
+    --text: #EDE6DA;
+    --muted: #A89F8F;
+    --accent: #E8622C;
+    --b-burned: #E14B4B;
+    --b-unburned: #58B368;
+    --b-perim: #F08C3A;
+    --font-ui: 'IBM Plex Sans', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+    --font-num: 'IBM Plex Mono', 'PingFang SC', monospace;
+  }
+  html, body { height: 100%; margin: 0; }
+  body { font-family: var(--font-ui); color: var(--text); background: #080706; }
+  #app-window {
+    position: relative; margin: 14px; overflow: hidden;
+    height: calc(100vh - 28px);
+    display: flex; align-items: stretch;
+    border: 1px solid #2a251f; border-radius: 14px;
+    background: #100E0C; box-shadow: 0 10px 40px rgba(0, 0, 0, .5);
+  }
+  #map-wrap { flex: 1 1 auto; position: relative; min-width: 0; }
+  #map { position: absolute; inset: 0; background: #100E0C; }
+  button, select, input, label { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--panel-edge);
+    border-radius: 10px;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, .45);
+  }
+  /* 窗口内真实侧栏（不再悬浮于影像上），各自内部滚动 */
+  .side {
+    flex: none; padding: 14px; z-index: 500;
+    display: flex; flex-direction: column; gap: 10px;
+    overflow-y: auto; overflow-x: hidden; background: #14110e;
+  }
+  .side-left { width: 292px; border-right: 1px solid #221d18; }
+  .side-right { width: 368px; border-left: 1px solid #221d18; }
+
+  /* ---- 左列：总览 inset + 火场面板 ---- */
+  .overview-panel { width: 100%; height: 178px; padding: 0; overflow: hidden; flex: none; }
+  #overview-map { width: 100%; height: 100%; background: #100E0C; }
+  .fire-panel { padding: 12px 14px 11px; }
+  .brand { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+  .brand h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .2px; }
+  .brand .en { font-size: 10px; color: var(--muted); letter-spacing: 1.2px; }
+  .segmented { display: flex; gap: 4px; }
+  .segmented button {
+    flex: 1; padding: 7px 0; font: 500 12.5px var(--font-ui); color: var(--muted);
+    background: transparent; border: 1px solid transparent; border-radius: 6px;
+    transition: color .15s, background .15s;
+  }
+  .segmented button:hover { color: var(--text); background: rgba(237, 230, 218, .06); }
+  .segmented button.active {
+    color: var(--text); background: rgba(232, 98, 44, .16);
+    border-color: rgba(232, 98, 44, .55);
+  }
+  .fire-meta {
+    display: flex; align-items: center; gap: 8px; margin-top: 9px;
+    font: 400 11px var(--font-num); color: var(--muted);
+  }
+  .fire-meta .sep { width: 1px; height: 10px; background: var(--panel-edge); }
+  .fire-meta b { color: var(--text); font-weight: 500; }
+
+  /* ---- 左栏下方：5km 区域缩略导航 ---- */
+  .region-nav { flex: none; padding: 11px 14px 12px; }
+  .region-thumbs { display: grid; grid-template-columns: 1fr; gap: 8px; }
+  .rthumb {
+    padding: 0; border: 1px solid var(--panel-edge); border-radius: 8px;
+    overflow: hidden; background: #0d0b0a; cursor: pointer;
+    transition: border-color .15s;
+  }
+  .rthumb:hover { border-color: var(--accent); }
+  .rthumb .timg { position: relative; display: block; height: 64px; overflow: hidden; }
+  .rthumb .timg img {
+    position: absolute; width: 256px; height: 256px;
+    opacity: 0; transition: opacity .3s;
+  }
+  .rthumb.loaded .timg img { opacity: 1; }
+  .rthumb .tlabel {
+    display: block; padding: 4px 6px 5px; text-align: left;
+    font: 400 10.5px var(--font-num); color: var(--muted);
+  }
+  .rthumb.active { border-color: var(--accent); }
+  .rthumb.active .tlabel { color: var(--text); }
+  .rthumb.flash, .region-card.flash { animation: thumbflash 1.2s ease-out; }
+  @keyframes thumbflash {
+    0% { box-shadow: 0 0 0 2px var(--accent); }
+    100% { box-shadow: 0 0 0 0 transparent; }
+  }
+
+  /* ---- 右列：图层 + 遮挡分析 ---- */
+  .layers-panel, .occlusion-panel { padding: 11px 14px; }
+  .panel h2 {
+    margin: 0 0 7px; font-size: 11px; font-weight: 600; color: var(--muted);
+    letter-spacing: .8px;
+  }
+  .panel h2 small { font-weight: 400; letter-spacing: 0; margin-left: 6px; }
+  .layer-row {
+    display: flex; align-items: center; gap: 8px; padding: 5px 2px;
+    font-size: 13px; border-radius: 6px;
+  }
+  .layer-row input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px; }
+  .layer-row .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .layer-row .count { margin-left: auto; font: 400 11px var(--font-num); color: var(--muted); }
+  .layer-row:has(input:disabled) { opacity: .45; }
+  .ndvi-row { display: flex; align-items: center; gap: 8px; padding: 4px 2px; }
+  .ndvi-row input[type="range"] { flex: 1; accent-color: var(--accent); height: 20px; }
+  .ndvi-row .count { font: 400 11px var(--font-num); color: var(--accent); white-space: nowrap; }
+  .hint { margin: 7px 0 0; font: 400 10.5px/1.5 var(--font-num); color: var(--muted); }
+  .hint code { color: var(--text); }
+
+  /* ---- 树冠下案例画廊（2 列 × 24；随右侧栏整体滚动） ---- */
+  .cases-panel { flex: none; }
+  .cases-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    padding-right: 2px;
+  }
+  .case-card {
+    display: block; padding: 0; background: #241f1a;
+    border: 1px solid var(--panel-edge); border-radius: 8px;
+    text-align: left; cursor: pointer;
+    transition: border-color .15s;
+    /* 注意：不可加 overflow:hidden——overflow≠visible 的网格项对 auto 行高
+       的内容贡献会被钳到近零（实测卡片塌缩成 21px），圆角裁剪交给子元素 */
+  }
+  .case-card:hover { border-color: var(--accent); }
+  .case-thumb {
+    position: relative; width: 100%; height: 96px; overflow: hidden;
+    background-color: #0d0b0a; border-radius: 7px 7px 0 0;
+  }
+  .case-thumb::before {
+    content: ''; position: absolute; inset: 0;
+    background: rgba(237, 230, 218, .06);
+    animation: pulse 1.2s ease-in-out infinite;
+  }
+  .case-thumb.loaded::before, .case-thumb.failed::before { display: none; }
+  .case-thumb.failed::after {
+    content: '无影像'; position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    font: 400 10px var(--font-num); color: var(--muted);
+  }
+  .case-thumb img {
+    position: absolute; width: 256px; height: 256px;
+    opacity: 0; transition: opacity .3s;
+  }
+  .case-thumb.loaded img { opacity: 1; }
+  @keyframes pulse { 0%, 100% { opacity: .4; } 50% { opacity: 1; } }
+  .case-meta {
+    display: flex; align-items: center; gap: 6px; padding: 5px 8px 6px;
+    font: 400 11px var(--font-num); color: var(--muted);
+  }
+  .case-meta .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .case-meta b { color: var(--text); font-weight: 500; }
+
+  /* ---- 下方滚动区：5km 区域示例 ---- */
+  .regions-section {
+    margin: 28px 14px 60px;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 14px;
+  }
+  .regions-head {
+    grid-column: 1 / -1; padding: 14px 18px;
+    display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+  }
+  .regions-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .regions-head .hint { margin: 0; }
+  .region-card { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .region-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .region-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
+  .region-counts { font: 400 11.5px var(--font-num); color: var(--muted); }
+  .region-map {
+    height: 420px; border-radius: 8px; overflow: hidden;
+    background: #0d0b0a; border: 1px solid var(--panel-edge);
+  }
+  .region-chips { display: flex; gap: 6px; }
+  .chip {
+    padding: 5px 12px; font: 500 12px var(--font-ui); color: var(--muted);
+    background: transparent; border: 1px solid var(--panel-edge); border-radius: 6px;
+    transition: color .15s, border-color .15s, background .15s;
+  }
+  .chip.active {
+    color: var(--text); border-color: rgba(232, 98, 44, .55);
+    background: rgba(232, 98, 44, .14);
+  }
+  @media (max-width: 900px) {
+    .regions-section { grid-template-columns: 1fr; }
+  }
+
+  /* ---- 5km 区域聚焦视图（放大后跳转的新界面，布局对齐主窗口） ---- */
+  #region-focus {
+    position: fixed; inset: 14px; z-index: 2000;
+    display: none; flex-direction: column;
+    background: #100E0C; border: 1px solid #2a251f; border-radius: 14px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, .6);
+  }
+  #region-focus.open { display: flex; }
+  .rf-top {
+    flex: none; display: flex; align-items: baseline; gap: 14px;
+    padding: 12px 16px; border-bottom: 1px solid var(--panel-edge);
+  }
+  .rf-top h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .rf-body { flex: 1; display: flex; min-height: 0; }
+  #rf-map-wrap { flex: 1 1 auto; position: relative; min-width: 0; }
+  #rf-map { position: absolute; inset: 0; background: #100E0C; }
+
+  /* ---- 底部：灾前/灾后推子（hero 控件） ---- */
+  .fader-panel {
+    position: absolute; z-index: 1000; bottom: 22px; left: 50%; transform: translateX(-50%);
+    padding: 12px 20px 14px; width: min(560px, calc(100% - 40px));
+    box-sizing: border-box;
+  }
+  .fader-head {
+    display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px;
+    font: 500 11.5px var(--font-num);
+  }
+  .fader-head .phase { color: var(--text); }
+  .fader-head .phase small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+  .fader-head .pct { color: var(--accent); font-size: 12px; }
+  .fader { -webkit-appearance: none; appearance: none; width: 100%; height: 22px; background: transparent; }
+  .fader::-webkit-slider-runnable-track {
+    height: 6px; border-radius: 3px;
+    background: linear-gradient(90deg, #6b6257 0%, var(--accent) 100%);
+  }
+  .fader::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 18px; height: 18px; margin-top: -6px;
+    border-radius: 50%; background: var(--text);
+    border: 3px solid var(--panel); box-shadow: 0 0 0 1.5px var(--accent);
+    transition: transform .15s;
+  }
+  .fader::-webkit-slider-thumb:hover { transform: scale(1.12); }
+  .fader::-moz-range-track {
+    height: 6px; border-radius: 3px;
+    background: linear-gradient(90deg, #6b6257 0%, var(--accent) 100%);
+  }
+  .fader::-moz-range-thumb {
+    width: 15px; height: 15px; border-radius: 50%; background: var(--text);
+    border: 3px solid var(--panel); box-shadow: 0 0 0 1.5px var(--accent);
+  }
+
+  /* ---- 地图右上：加载状态 ---- */
+  .status-chip {
+    position: absolute; z-index: 1000; top: 14px; right: 14px; padding: 6px 12px;
+    display: none; align-items: center; gap: 8px;
+    font: 400 11.5px var(--font-num); color: var(--muted);
+  }
+  .status-chip.on { display: flex; }
+  .spinner {
+    width: 12px; height: 12px; border-radius: 50%; flex: none;
+    border: 2px solid var(--panel-edge); border-top-color: var(--accent);
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ---- Leaflet 铬框暗化 ---- */
+  .leaflet-bar a {
+    background: var(--panel) !important; color: var(--text) !important;
+    border-bottom-color: var(--panel-edge) !important;
+  }
+  .leaflet-bar a:hover { background: #2a251f !important; }
+  .leaflet-control-attribution {
+    background: rgba(27, 24, 21, .85) !important; color: var(--muted) !important;
+    font: 400 10px var(--font-num) !important;
+  }
+  .leaflet-control-attribution a { color: var(--muted) !important; }
+  .leaflet-popup-content-wrapper, .leaflet-popup-tip {
+    background: var(--panel); color: var(--text);
+    border: 1px solid var(--panel-edge);
+  }
+  .leaflet-popup-content { font: 400 12.5px/1.6 var(--font-ui); margin: 12px 14px; }
+  .leaflet-popup-content b { font-weight: 600; }
+
+  /* ---- 入场（一次性，reduced-motion 禁用） ---- */
+  @media (prefers-reduced-motion: no-preference) {
+    .side-left, .side-right, .fader-panel { animation: rise .35s ease-out backwards; }
+    .side-right { animation-delay: .06s; }
+    .fader-panel { animation-delay: .12s; }
+    @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+    .fader-panel { animation-name: rise-center; }
+    @keyframes rise-center { from { opacity: 0; transform: translate(-50%, 8px); } }
+  }
+
+  @media (max-width: 900px) {
+    .side-left { width: 232px; }
+    .side-right { width: 300px; }
+  }
+  @media (max-width: 720px) {
+    #app-window { margin: 8px; height: calc(100vh - 16px); border-radius: 10px; }
+    .side-left { display: none; }
+    .side-right { width: 264px; }
+    .brand .en { display: none; }
+  }
+
+  /* ===== 排版放大 + 中英对照（字体基准上调 2-3px，全部标签双语） ===== */
+  .en { font-size: 0.78em; color: var(--muted); font-weight: 400; letter-spacing: .2px; }
+  .brand h1 { font-size: 20px; }
+  .brand .en { font-size: 12px; }
+  .segmented button { font-size: 14.5px; padding: 8px 0; }
+  .fire-meta { font-size: 13px; }
+  .panel h2 { font-size: 13px; }
+  .panel h2 small { font-size: 11px; }
+  .layer-row { font-size: 15px; padding: 6px 2px; }
+  .layer-row .count, .ndvi-row .count { font-size: 12.5px; }
+  .hint { font-size: 12.5px; }
+  .case-meta { font-size: 13px; }
+  .region-head h3 { font-size: 17px; }
+  .region-counts { font-size: 13px; }
+  .chip { font-size: 13.5px; padding: 6px 13px; }
+  .fader-head { font-size: 13.5px; }
+  .fader-head .pct { font-size: 13.5px; }
+  .status-chip { font-size: 13px; }
+  .rthumb .tlabel { font-size: 12px; padding: 5px 7px 6px; }
+  .regions-head h2, .rf-top h2 { font-size: 17px; }
+  .leaflet-popup-content { font-size: 14px; }
+  .side-left { width: 300px; }
+  .side-right { width: 384px; }
+  @media (max-width: 900px) {
+    .side-left { width: 240px; }
+    .side-right { width: 312px; }
+  }
+  @media (max-width: 720px) {
+    .side-right { width: 264px; }
+  }
+</style>
+</head>
+<body>
+<div id="app-window">
+<div class="side side-left">
+  <section class="panel overview-panel" aria-label="火场总览">
+    <div id="overview-map"></div>
+  </section>
+  <header class="panel fire-panel" aria-label="火场选择">
+    <div class="brand">
+      <h1>野火 NAIP 对比</h1>
+      <span class="en">WILDFIRE NAIP VIEWER</span>
+    </div>
+    <nav class="segmented" id="fire-select" role="tablist"></nav>
+    <div class="fire-meta">
+      <span>起火 <span class="en">Ignition</span> <b id="meta-ig">—</b></span>
+      <span class="sep"></span>
+      <span><b id="meta-points">—</b> 建筑点 <span class="en">Buildings</span></span>
+    </div>
+  </header>
+  <section class="panel region-nav" aria-label="火场速览">
+    <h2>火场速览 <small>Fires</small></h2>
+    <div class="region-thumbs" id="fire-thumbs"></div>
+  </section>
+</div>
+
+<div id="map-wrap">
+  <div id="map"></div>
+  <div class="panel status-chip" id="status-chip" role="status" aria-live="polite">
+    <span class="spinner"></span>瓦片加载中 <span class="en">Loading tiles</span>
+  </div>
+  <section class="panel fader-panel" aria-label="灾前灾后对比">
+    <div class="fader-head">
+      <span class="phase" id="phase-before">灾前 <small>Before · —</small></span>
+      <span class="pct" id="fader-pct">灾前 100% · 灾后 0%</span>
+      <span class="phase" id="phase-after">灾后 <small>After · —</small></span>
+    </div>
+    <input class="fader" id="after-opacity" type="range" min="0" max="100" value="0"
+           aria-label="灾后影像透明度">
+  </section>
+</div>
+
+<div class="side side-right">
+  <section class="panel layers-panel" aria-label="图层">
+    <h2>图层 <small>Layers</small></h2>
+    <label class="layer-row"><input type="checkbox" id="toggle-points" checked>
+      USGS 点 <span class="en">USGS Points</span></label>
+    <label class="layer-row"><input type="checkbox" id="toggle-b" checked>
+      <span class="dot" style="background:var(--b-burned)"></span>烧毁 <span class="en">Burned</span>
+      <span class="count" id="count-b">—</span></label>
+    <label class="layer-row"><input type="checkbox" id="toggle-u" checked>
+      <span class="dot" style="background:var(--b-unburned)"></span>未烧 <span class="en">Unburned</span>
+      <span class="count" id="count-u">—</span></label>
+    <label class="layer-row"><input type="checkbox" id="toggle-perimeter" checked>
+      <span class="dot" style="background:transparent; box-shadow: inset 0 0 0 2px var(--b-perim)"></span>火场边界 <span class="en">Boundary</span>
+    </label>
+    <label class="layer-row"><input type="checkbox" id="toggle-msbuild">
+      <span class="dot" style="background:transparent; box-shadow: inset 0 0 0 2px #6FB7D9"></span>微软建筑轮廓 <span class="en">Microsoft</span>
+    </label>
+  </section>
+
+  <section class="panel occlusion-panel" aria-label="树冠遮挡分析">
+    <h2>遮挡分析 <small>Occlusion · Pre-fire NDVI</small></h2>
+    <div class="ndvi-row">
+      <input id="ndvi-threshold" type="range" min="0" max="100" value="40"
+             aria-label="NDVI 阈值">
+      <span class="count" id="ndvi-readout">≥ 0.40</span>
+    </div>
+    <label class="layer-row"><input type="checkbox" id="toggle-occluded">
+      仅看树冠下 <span class="en">Only under canopy</span>
+      <span class="count" id="count-occluded">—</span></label>
+    <p class="hint" id="ndvi-hint" hidden>NDVI 未计算 Not computed · 运行 run
+      <code>python -m webapp.compute_ndvi</code> 后刷新 refresh</p>
+  </section>
+
+  <section class="panel cases-panel" aria-label="树冠下案例">
+    <h2>树冠下案例 <small>Under-canopy cases · Pre-fire · click to locate</small></h2>
+    <div class="cases-grid" id="cases-grid"></div>
+    <p class="hint" id="cases-hint" hidden>当前阈值下无树冠下点位（No occluded points at this threshold）</p>
+  </section>
+</div>
+</div>
+
+<section class="regions-section" aria-label="5km 区域示例">
+  <header class="panel regions-head">
+    <h2>5km 区域示例 <small>5km Region Examples</small> · 模型推理轮廓 vs 微软轮廓 <small>Inference vs Microsoft</small></h2>
+    <p class="hint">灾后 NAIP 底图 Post-fire NAIP · 红=毁损 red=destroyed 绿=未毁 green=unburned（推理 inference） · 蓝=微软 blue=Microsoft · 拖动限定 5km（drag limited to 5km）</p>
+  </header>
+</section>
+
+<div id="region-focus" role="dialog" aria-modal="true" aria-label="5km 区域聚焦视图">
+  <div class="rf-top">
+    <button class="chip" id="rf-back">← 返回 <span class="en">Back</span></button>
+    <h2 id="rf-title">—</h2>
+    <span class="region-counts" id="rf-counts">—</span>
+  </div>
+  <div class="rf-body">
+    <div id="rf-map-wrap">
+      <div id="rf-map"></div>
+      <section class="panel fader-panel" aria-label="灾前灾后对比">
+        <div class="fader-head">
+          <span class="phase" id="rf-phase-before">灾前 <small>—</small></span>
+          <span class="pct" id="rf-fader-pct">灾前 100% · 灾后 0%</span>
+          <span class="phase" id="rf-phase-after">灾后 <small>—</small></span>
+        </div>
+        <input class="fader" id="rf-after-opacity" type="range" min="0" max="100" value="0"
+               aria-label="灾后影像透明度">
+      </section>
+    </div>
+    <div class="side side-right">
+      <section class="panel layers-panel" aria-label="图层">
+        <h2>图层 <small>Layers</small></h2>
+        <label class="layer-row"><input type="checkbox" id="rf-toggle-points" checked>
+          USGS 点 <span class="en">USGS Points</span></label>
+        <label class="layer-row"><input type="checkbox" id="rf-toggle-b" checked>
+          <span class="dot" style="background:var(--b-burned)"></span>烧毁 <span class="en">Burned</span>
+          <span class="count" id="rf-count-b">—</span></label>
+        <label class="layer-row"><input type="checkbox" id="rf-toggle-u" checked>
+          <span class="dot" style="background:var(--b-unburned)"></span>未烧 <span class="en">Unburned</span>
+          <span class="count" id="rf-count-u">—</span></label>
+        <label class="layer-row"><input type="checkbox" id="rf-toggle-infer" checked>
+          <span class="dot" style="background:transparent; box-shadow: inset 0 0 0 2px #E14B4B"></span>推理轮廓 <span class="en">Inference</span>
+        </label>
+        <label class="layer-row"><input type="checkbox" id="rf-toggle-ms" checked>
+          <span class="dot" style="background:transparent; box-shadow: inset 0 0 0 2px #6FB7D9"></span>微软轮廓 <span class="en">Microsoft</span>
+        </label>
+        <label class="layer-row"><input type="checkbox" id="rf-toggle-border" checked>
+          <span class="dot" style="background:transparent; box-shadow: inset 0 0 0 2px var(--accent)"></span>区域边界 <span class="en">Region bounds</span>
+        </label>
+      </section>
+      <section class="panel occlusion-panel" aria-label="树冠遮挡分析">
+        <h2>遮挡分析 <small>Occlusion · Pre-fire NDVI</small></h2>
+        <div class="ndvi-row">
+          <input id="rf-ndvi-threshold" type="range" min="0" max="100" value="40"
+                 aria-label="NDVI 阈值">
+          <span class="count" id="rf-ndvi-readout">≥ 0.40</span>
+        </div>
+        <label class="layer-row"><input type="checkbox" id="rf-toggle-occluded">
+          仅看树冠下 <span class="en">Only under canopy</span>
+          <span class="count" id="rf-count-occluded">—</span></label>
+        <p class="hint" id="rf-ndvi-hint" hidden>NDVI 未计算 Not computed · 运行 run
+          <code>python -m webapp.compute_ndvi</code> 后刷新 refresh</p>
+      </section>
+      <section class="panel cases-panel" aria-label="树冠下案例">
+        <h2>树冠下案例 <small>Under-canopy cases · Pre-fire · click to locate</small></h2>
+        <div class="cases-grid" id="rf-cases-grid"></div>
+        <p class="hint" id="rf-cases-hint" hidden>当前阈值下无树冠下点位（No occluded points at this threshold）</p>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map = L.map('map', { preferCanvas: true }).setView([39.7, -121.6], 12);
+const mini = L.map('overview-map', {
+  zoomControl: false, attributionControl: false, dragging: false,
+  scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false,
+  keyboard: false, touchZoom: false, zoomSnap: 0.25,
+});
+let beforeLayer = null, afterLayer = null, msLayer = null, perimeterLayer = null, pointsB = null, pointsU = null;
+let miniTiles = null, miniPerim = null, viewRect = null;
+let lastPerimeter = null, pointsData = null, hasNdvi = false, ndviTh = 0.40;
+let curFire = null;
+let fires = [];
+const loading = new Set();
+
+const $ = id => document.getElementById(id);
+const fmt = n => n.toLocaleString('zh-Hans-CN');
+const chip = $('status-chip');
+
+function trackLoading(layer) {
+  layer.on('loading', () => { loading.add(layer); chip.classList.add('on'); });
+  layer.on('load', () => {
+    loading.delete(layer);
+    if (!loading.size) chip.classList.remove('on');
+  });
+}
+
+/* ---- 总览 inset ---- */
+function syncViewRect() {
+  if (viewRect) mini.removeLayer(viewRect);
+  viewRect = L.rectangle(map.getBounds(),
+    { color: '#EDE6DA', weight: 2, opacity: .95, fill: false,
+      dashArray: '4 3', interactive: false }).addTo(mini);
+}
+map.on('move zoomend', syncViewRect);
+
+function setupMini(f) {
+  if (miniTiles) mini.removeLayer(miniTiles);
+  if (miniPerim) mini.removeLayer(miniPerim);
+  miniTiles = L.tileLayer(`/tiles/${f.id}/before/{z}/{x}/{y}.png`,
+    { maxNativeZoom: 19, maxZoom: 19 }).addTo(mini);
+  if (lastPerimeter) {
+    miniPerim = L.geoJSON(lastPerimeter,
+      { style: { color: '#F08C3A', weight: 1.5, fill: false, interactive: false } }).addTo(mini);
+  }
+  mini.fitBounds([[f.bbox[1], f.bbox[0]], [f.bbox[3], f.bbox[2]]], { padding: [8, 8] });
+  syncViewRect();
+}
+
+/* ---- 点层过滤 ---- */
+const occluded = (p, th = ndviTh) => typeof p.ndvi_pre === 'number' && p.ndvi_pre >= th;
+
+function pointStyle(cond) {
+  return (feature, latlng) => {
+    const o = occluded(feature.properties);
+    return L.circleMarker(latlng, {
+      radius: o ? 4 : 3, weight: o ? 1 : 0, color: '#EDE6DA',
+      fillOpacity: 0.8, fillColor: cond === 'B' ? '#E14B4B' : '#58B368',
+    });
+  };
+}
+
+function pointPopup(feature, th = ndviTh) {
+  const p = feature.properties;
+  let nd = '';
+  if (typeof p.ndvi_pre === 'number') {
+    nd = `<br>灾前 NDVI Pre ${p.ndvi_pre.toFixed(2)}`;
+    if (typeof p.ndvi_post === 'number') nd += ` · 灾后 Post ${p.ndvi_post.toFixed(2)}`;
+    if (occluded(p, th)) nd += '（树冠下 under canopy）';
+  }
+  return `<b>${p.fire_name} · ${p.bldg_cond === 'B' ? '烧毁 Burned' : '未烧 Unburned'}</b><br>` +
+         `起火日 Ignition ${p.ig_date}<br>暴露类型 Exposure ${p.expos_type ?? ''}<br>` +
+         `<span style="font-family:var(--font-num)">${p.Fire_ID}</span>${nd}`;
+}
+
+/* ---- 树冠下案例画廊 ---- */
+const TILE_Z = 19, THUMB_W = 152, THUMB_H = 96;
+
+function tilePos(lon, lat, z) {
+  const n = Math.pow(2, z);
+  const xf = (lon + 180) / 360 * n;
+  const r = lat * Math.PI / 180;
+  const yf = (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n;
+  return { tx: Math.floor(xf), ty: Math.floor(yf),
+           px: (xf - Math.floor(xf)) * 256, py: (yf - Math.floor(yf)) * 256 };
+}
+
+function rebuildCases() {
+  const grid = $('cases-grid');
+  grid.innerHTML = '';
+  const cases = pointsData && hasNdvi
+    ? pointsData.features
+        .filter(f => occluded(f.properties))
+        .sort((a, b) => b.properties.ndvi_pre - a.properties.ndvi_pre)
+        .slice(0, 24)
+    : [];
+  $('cases-hint').hidden = cases.length > 0;
+  for (const f of cases) {
+    const [lon, lat] = f.geometry.coordinates;
+    const t = tilePos(lon, lat, TILE_Z);
+    // 不用 <button>：引擎对 button 内块级子元素的匿名布局不撑开高度（实测塌缩）
+    const card = document.createElement('div');
+    card.className = 'case-card';
+    card.setAttribute('role', 'button');
+    card.setAttribute('tabindex', '0');
+    card.setAttribute('aria-label',
+      `定位树冠下点位，灾前 NDVI ${f.properties.ndvi_pre.toFixed(2)}`);
+    const th = document.createElement('div');
+    th.className = 'case-thumb';
+    const img = document.createElement('img');
+    img.alt = '';
+    img.onload = () => th.classList.add('loaded');
+    img.onerror = () => th.classList.add('failed');
+    img.src = `/tiles/${curFire}/before/${TILE_Z}/${t.tx}/${t.ty}.png`;
+    // 以点位为中心裁 256px 瓦片中的窗口，靠瓦片边缘时钳位（点始终可见）
+    img.style.left = `${-Math.min(Math.max(t.px - THUMB_W / 2, 0), 256 - THUMB_W)}px`;
+    img.style.top = `${-Math.min(Math.max(t.py - THUMB_H / 2, 0), 256 - THUMB_H)}px`;
+    th.appendChild(img);
+    const meta = document.createElement('div');
+    meta.className = 'case-meta';
+    const burned = f.properties.bldg_cond === 'B';
+    meta.innerHTML =
+      `<span class="dot" style="background:${burned ? 'var(--b-burned)' : 'var(--b-unburned)'}"></span>` +
+      `${burned ? '烧毁 Burned' : '未烧 Unburned'} · NDVI <b>${f.properties.ndvi_pre.toFixed(2)}</b>`;
+    card.append(th, meta);
+    const flyThere = () => {
+      map.flyTo([lat, lon], 17);
+      L.popup().setLatLng([lat, lon]).setContent(pointPopup(f)).openOn(map);
+    };
+    card.onclick = flyThere;
+    card.onkeydown = e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flyThere(); }
+    };
+    grid.appendChild(card);
+  }
+}
+
+function applyPointFilters() {
+  const master = $('toggle-points').checked;
+  const showB = master && $('toggle-b').checked;
+  const showU = master && $('toggle-u').checked;
+  if (pointsB) showB ? pointsB.addTo(map) : map.removeLayer(pointsB);
+  if (pointsU) showU ? pointsU.addTo(map) : map.removeLayer(pointsU);
+}
+
+function rebuildPoints() {
+  if (!pointsData) return;
+  if (pointsB) map.removeLayer(pointsB);
+  if (pointsU) map.removeLayer(pointsU);
+  const onlyOccl = hasNdvi && $('toggle-occluded').checked;
+  const pass = p => !onlyOccl || occluded(p);
+  const mk = cond => ({
+    pointToLayer: pointStyle(cond),
+    onEachFeature: (feature, lyr) => lyr.bindPopup(() => pointPopup(feature)),
+  });
+  const pick = c => ({ ...pointsData, features: pointsData.features.filter(
+    f => f.properties.bldg_cond === c && pass(f.properties)) });
+  pointsB = L.geoJSON(pick('B'), mk('B'));
+  pointsU = L.geoJSON(pick('U'), mk('U'));
+  applyPointFilters();
+}
+
+function updateOccludedCount() {
+  if (!pointsData) { $('count-occluded').textContent = '—'; return; }
+  $('count-occluded').textContent = fmt(
+    pointsData.features.filter(f => occluded(f.properties)).length);
+}
+
+function applyPerimeterFilter() {
+  const on = $('toggle-perimeter').checked;
+  if (perimeterLayer) on ? perimeterLayer.addTo(map) : map.removeLayer(perimeterLayer);
+}
+
+function applyMsFilter() {
+  const on = $('toggle-msbuild').checked;
+  if (msLayer) on ? msLayer.addTo(map) : map.removeLayer(msLayer);
+}
+
+function loadVectors(id) {
+  if (perimeterLayer) map.removeLayer(perimeterLayer);
+  if (pointsB) map.removeLayer(pointsB);
+  if (pointsU) map.removeLayer(pointsU);
+  pointsData = null; lastPerimeter = null;
+  fetch(`/api/perimeters/${id}.geojson`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(gj => {
+    if (!gj) return;
+    lastPerimeter = gj;
+    perimeterLayer = L.geoJSON(gj, { style: { color: '#F08C3A', weight: 2, fill: false } });
+    applyPerimeterFilter();
+    if (miniPerim) mini.removeLayer(miniPerim);
+    miniPerim = L.geoJSON(gj, {
+      style: { color: '#F08C3A', weight: 1.5, fill: false, interactive: false }
+    }).addTo(mini);
+  });
+  fetch(`/api/points/${id}.geojson`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(gj => {
+    if (!gj) return;
+    pointsData = gj;
+    hasNdvi = gj.features.length > 0 &&
+      typeof gj.features[0].properties.ndvi_pre !== 'undefined';
+    $('ndvi-threshold').disabled = !hasNdvi;
+    $('toggle-occluded').disabled = !hasNdvi;
+    $('ndvi-hint').hidden = hasNdvi;
+    const nB = gj.features.filter(f => f.properties.bldg_cond === 'B').length;
+    $('count-b').textContent = fmt(nB);
+    $('count-u').textContent = fmt(gj.features.length - nB);
+    $('meta-points').textContent = fmt(gj.features.length);
+    rebuildPoints();
+    updateOccludedCount();
+    rebuildCases();
+  });
+}
+
+function loadFire(id) {
+  const f = fires.find(x => x.id === id);
+  curFire = id;
+  document.querySelectorAll('#fire-select button').forEach(b =>
+    b.classList.toggle('active', b.value === id));
+  document.querySelectorAll('#fire-thumbs .rthumb').forEach(b =>
+    b.classList.toggle('active', b.id === 'fthumb-' + id));
+  $('meta-ig').textContent = f.ig_date;
+  const mon = d => d.slice(0, 7);
+  $('phase-before').innerHTML = `灾前 <small>Before · ${mon(f.phases.before.dates[0])}</small>`;
+  $('phase-after').innerHTML = `灾后 <small>After · ${mon(f.phases.after.dates[0])}</small>`;
+  if (beforeLayer) map.removeLayer(beforeLayer);
+  if (afterLayer) map.removeLayer(afterLayer);
+  const opts = { maxNativeZoom: 19, maxZoom: 20, attribution: 'NAIP via GEE · USGS' };
+  beforeLayer = L.tileLayer(`/tiles/${id}/before/{z}/{x}/{y}.png`, opts).addTo(map);
+  afterLayer = L.tileLayer(`/tiles/${id}/after/{z}/{x}/{y}.png`,
+                           { ...opts, opacity: 0 }).addTo(map);
+  if (msLayer) map.removeLayer(msLayer);
+  msLayer = L.tileLayer(`/tiles/${id}/msbuild/{z}/{x}/{y}.png`,
+                        { ...opts, opacity: .9, attribution: 'Microsoft Buildings (ODbL)' });
+  applyMsFilter();
+  trackLoading(beforeLayer);
+  trackLoading(afterLayer);
+  map.fitBounds([[f.bbox[1], f.bbox[0]], [f.bbox[3], f.bbox[2]]]);
+  $('count-b').textContent = '—'; $('count-u').textContent = '—';
+  $('meta-points').textContent = '—'; $('count-occluded').textContent = '—';
+  $('after-opacity').value = 0;
+  updateFader(0);
+  setupMini(f);
+  loadVectors(id);
+}
+
+function updateFader(v) {
+  if (afterLayer) afterLayer.setOpacity(v / 100);
+  $('fader-pct').textContent = `灾前 ${100 - v}% · 灾后 ${v}%`;
+}
+
+fetch('/api/fires', { cache: 'no-store' }).then(r => r.json()).then(list => {
+  fires = list;
+  const nav = $('fire-select');
+  for (const f of fires) {
+    const b = document.createElement('button');
+    b.textContent = f.name.replace(/ \(\d+\)/, '');
+    b.value = f.id;
+    b.setAttribute('role', 'tab');
+    b.onclick = () => loadFire(f.id);
+    nav.appendChild(b);
+  }
+  loadFire(fires[0].id);
+  renderFireThumbs();
+});
+
+$('after-opacity').oninput = e => updateFader(+e.target.value);
+['toggle-points', 'toggle-b', 'toggle-u'].forEach(id =>
+  $(id).onchange = applyPointFilters);
+$('toggle-perimeter').onchange = applyPerimeterFilter;
+$('toggle-msbuild').onchange = applyMsFilter;
+$('ndvi-threshold').oninput = e => {
+  ndviTh = e.target.value / 100;
+  $('ndvi-readout').textContent = `≥ ${ndviTh.toFixed(2)}`;
+  rebuildPoints();
+  updateOccludedCount();
+  rebuildCases();
+};
+$('toggle-occluded').onchange = rebuildPoints;
+window.addEventListener('resize', () => {
+  map.invalidateSize();
+  mini.invalidateSize();
+  for (const m of regionMaps) m.invalidateSize();
+  if (rf.map) rf.map.invalidateSize();
+});
+
+/* ---- 下方：5km 区域示例卡片（推理轮廓 vs 微软轮廓） ---- */
+const regionMaps = [];
+
+/* 左栏火场速览：四场火 z12 缩略图，点击切换主图火场（主图窗口滚回视口内） */
+function renderFireThumbs() {
+  const box = $('fire-thumbs');
+  box.innerHTML = '';
+  for (const f of fires) {
+    const lon = (f.bbox[0] + f.bbox[2]) / 2;
+    const lat = (f.bbox[1] + f.bbox[3]) / 2;
+    const t = tilePos(lon, lat, 12);
+    const b = document.createElement('button');
+    b.className = 'rthumb';
+    b.id = 'fthumb-' + f.id;
+    b.setAttribute('aria-label', `切换到 ${f.name} 火场`);
+    const ti = document.createElement('span');
+    ti.className = 'timg';
+    const img = document.createElement('img');
+    img.alt = '';
+    img.onload = () => b.classList.add('loaded');
+    img.src = `/tiles/${f.id}/before/12/${t.tx}/${t.ty}.png`;
+    img.style.left = `${-Math.min(Math.max(t.px - 64, 0), 128)}px`;
+    img.style.top = `${-Math.min(Math.max(t.py - 32, 0), 192)}px`;
+    ti.appendChild(img);
+    const lb = document.createElement('span');
+    lb.className = 'tlabel';
+    lb.textContent = f.name.replace(/ \(\d+\)/, '');
+    b.append(ti, lb);
+    b.onclick = () => {
+      loadFire(f.id);
+      document.getElementById('app-window').scrollIntoView({ block: 'start' });
+    };
+    box.appendChild(b);
+  }
+}
+
+function initRegions() {
+  const sec = document.querySelector('.regions-section');
+  fetch('/api/regions', { cache: 'no-store' }).then(r => r.ok ? r.json() : []).then(regions => {
+    for (const rg of regions) {
+      const card = document.createElement('article');
+      card.className = 'panel region-card';
+      card.id = 'rcard-' + rg.id;
+      card.innerHTML = `
+        <header class="region-head">
+          <h3>${rg.title}</h3>
+          <span class="region-counts" id="rcounts-${rg.id}">推理 —</span>
+        </header>
+        <div class="region-map" id="rmap-${rg.id}"></div>
+        <footer class="region-chips">
+          <button class="chip active" id="chip-infer-${rg.id}">推理轮廓 Inference</button>
+          <button class="chip active" id="chip-ms-${rg.id}">微软轮廓 Microsoft</button>
+          <button class="chip" id="expand-${rg.id}">放大 Expand</button>
+        </footer>`;
+      sec.appendChild(card);
+
+      const rmap = L.map(`rmap-${rg.id}`, { scrollWheelZoom: true });
+      regionMaps.push(rmap);
+      const opts = { maxNativeZoom: 19, maxZoom: 20 };
+      const naip = L.tileLayer(`/tiles/${rg.fire}/after/{z}/{x}/{y}.png`,
+        { ...opts, attribution: 'NAIP via GEE' }).addTo(rmap);
+      const ms = L.tileLayer(`/tiles/${rg.fire}/msbuild/{z}/{x}/{y}.png`,
+        { ...opts, opacity: .9, attribution: 'Microsoft Buildings (ODbL)' }).addTo(rmap);
+      // 拖动限定 5km 边界：fit 后锁 maxBounds + minZoom（viscosity 1 完全钳制）
+      const rb = L.latLngBounds([[rg.bbox[1], rg.bbox[0]], [rg.bbox[3], rg.bbox[2]]]);
+      rmap.fitBounds(rb, { padding: [10, 10] });
+      rmap.options.maxBoundsViscosity = 1.0;
+      rmap.setMaxBounds(rb);
+      rmap.setMinZoom(rmap.getZoom());
+      $('expand-' + rg.id).onclick = () => openRegionFocus(rg);
+
+      fetch(`/api/inference/${rg.id}.geojson`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(gj => {
+        if (!gj) return;
+        const n = gj.features.length;
+        const d = gj.features.filter(f => f.properties.predicted_class === 'destroyed').length;
+        $('rcounts-' + rg.id).textContent =
+          `推理 Inference ${n} · 毁损 Destroyed ${d} / 未毁 Unburned ${n - d}`;
+        const infer = L.geoJSON(gj, {
+          style: f => {
+            const destroyed = f.properties.predicted_class === 'destroyed';
+            return { color: destroyed ? '#E14B4B' : '#58B368', weight: 1.5,
+                     fillColor: destroyed ? '#E14B4B' : '#58B368', fillOpacity: .12 };
+          },
+          onEachFeature: (f, lyr) => {
+            const p = f.properties;
+            const prob = typeof p.probability_destroyed === 'number'
+              ? p.probability_destroyed.toFixed(3) : '—';
+            lyr.bindPopup(`<b>${p.predicted_class === 'destroyed' ? '毁损 Destroyed' : '未毁 Unburned'}（推理 Inference）</b><br>` +
+              `评估 Evaluation ${p.evaluation}<br>p(毁损 destroyed) ${prob}<br>` +
+              `<span style="font-family:var(--font-num)">来源 Origin ${p.origin}</span>`);
+          },
+        }).addTo(rmap);
+
+        const inferChip = $('chip-infer-' + rg.id);
+        const msChip = $('chip-ms-' + rg.id);
+        inferChip.onclick = () => {
+          const on = inferChip.classList.toggle('active');
+          on ? infer.addTo(rmap) : rmap.removeLayer(infer);
+        };
+        msChip.onclick = () => {
+          const on = msChip.classList.toggle('active');
+          on ? ms.addTo(rmap) : rmap.removeLayer(ms);
+        };
+      });
+    }
+  });
+}
+initRegions();
+
+/* ---- 5km 区域聚焦视图（布局对齐主窗口：大图 + 右侧图册/分析） ---- */
+const rf = {
+  map: null, region: null, pts: null, hasNdvi: false, ndviTh: 0.40,
+  naipBefore: null, naipAfter: null, ms: null, infer: null, border: null,
+  ptsB: null, ptsU: null,
+};
+const rfPointsCache = {};
+
+const rfBounds = rg => L.latLngBounds([[rg.bbox[1], rg.bbox[0]], [rg.bbox[3], rg.bbox[2]]]);
+
+function rfClearLayers() {
+  for (const k of ['naipBefore', 'naipAfter', 'ms', 'infer', 'border', 'ptsB', 'ptsU']) {
+    if (rf[k]) { rf.map.removeLayer(rf[k]); rf[k] = null; }
+  }
+}
+
+function rfRebuildPoints() {
+  if (!rf.pts || !rf.map) return;
+  if (rf.ptsB) rf.map.removeLayer(rf.ptsB);
+  if (rf.ptsU) rf.map.removeLayer(rf.ptsU);
+  const master = $('rf-toggle-points').checked;
+  const showB = master && $('rf-toggle-b').checked;
+  const showU = master && $('rf-toggle-u').checked;
+  const only = rf.hasNdvi && $('rf-toggle-occluded').checked;
+  const mk = cond => ({
+    pointToLayer: (feature, latlng) => L.circleMarker(latlng, {
+      radius: occluded(feature.properties, rf.ndviTh) ? 4 : 3,
+      weight: occluded(feature.properties, rf.ndviTh) ? 1 : 0, color: '#EDE6DA',
+      fillOpacity: 0.8, fillColor: cond === 'B' ? '#E14B4B' : '#58B368',
+    }),
+    onEachFeature: (feature, lyr) => lyr.bindPopup(() => pointPopup(feature, rf.ndviTh)),
+  });
+  const pick = c => ({ ...rf.pts, features: rf.pts.features.filter(
+    f => f.properties.bldg_cond === c && (!only || occluded(f.properties, rf.ndviTh))) });
+  rf.ptsB = L.geoJSON(pick('B'), mk('B'));
+  rf.ptsU = L.geoJSON(pick('U'), mk('U'));
+  if (showB) rf.ptsB.addTo(rf.map);
+  if (showU) rf.ptsU.addTo(rf.map);
+}
+
+function rfRebuildCases() {
+  const grid = $('rf-cases-grid');
+  grid.innerHTML = '';
+  const cases = rf.pts && rf.hasNdvi
+    ? rf.pts.features.filter(f => occluded(f.properties, rf.ndviTh))
+        .sort((a, b) => b.properties.ndvi_pre - a.properties.ndvi_pre).slice(0, 24)
+    : [];
+  $('rf-cases-hint').hidden = cases.length > 0;
+  for (const f of cases) {
+    const [lon, lat] = f.geometry.coordinates;
+    const t = tilePos(lon, lat, TILE_Z);
+    const card = document.createElement('div');
+    card.className = 'case-card';
+    card.setAttribute('role', 'button');
+    card.setAttribute('tabindex', '0');
+    const th = document.createElement('div');
+    th.className = 'case-thumb';
+    const img = document.createElement('img');
+    img.alt = '';
+    img.onload = () => th.classList.add('loaded');
+    img.onerror = () => th.classList.add('failed');
+    img.src = `/tiles/${rf.region.fire}/before/${TILE_Z}/${t.tx}/${t.ty}.png`;
+    img.style.left = `${-Math.min(Math.max(t.px - THUMB_W / 2, 0), 256 - THUMB_W)}px`;
+    img.style.top = `${-Math.min(Math.max(t.py - THUMB_H / 2, 0), 256 - THUMB_H)}px`;
+    th.appendChild(img);
+    const meta = document.createElement('div');
+    meta.className = 'case-meta';
+    const burned = f.properties.bldg_cond === 'B';
+    meta.innerHTML =
+      `<span class="dot" style="background:${burned ? 'var(--b-burned)' : 'var(--b-unburned)'}"></span>` +
+      `${burned ? '烧毁 Burned' : '未烧 Unburned'} · NDVI <b>${f.properties.ndvi_pre.toFixed(2)}</b>`;
+    card.append(th, meta);
+    const fly = () => {
+      rf.map.flyTo([lat, lon], 17, { duration: 0.8 });
+      L.popup().setLatLng([lat, lon]).setContent(pointPopup(f, rf.ndviTh)).openOn(rf.map);
+    };
+    card.onclick = fly;
+    card.onkeydown = e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fly(); }
+    };
+    grid.appendChild(card);
+  }
+}
+
+function openRegionFocus(rg) {
+  rf.region = rg;
+  document.getElementById('region-focus').classList.add('open');
+  $('rf-title').textContent = rg.title;
+  $('rf-counts').textContent = '—';
+  $('rf-after-opacity').value = 0;
+  $('rf-fader-pct').textContent = '灾前 100% · 灾后 0%';
+  if (!rf.map) rf.map = L.map('rf-map', { scrollWheelZoom: true });
+  rf.map.invalidateSize();
+  rfClearLayers();
+  const rb = rfBounds(rg);
+  const opts = { maxNativeZoom: 19, maxZoom: 20 };
+  rf.naipBefore = L.tileLayer(`/tiles/${rg.fire}/before/{z}/{x}/{y}.png`,
+    { ...opts, attribution: 'NAIP via GEE' }).addTo(rf.map);
+  rf.naipAfter = L.tileLayer(`/tiles/${rg.fire}/after/{z}/{x}/{y}.png`,
+    { ...opts, opacity: 0 }).addTo(rf.map);
+  rf.ms = L.tileLayer(`/tiles/${rg.fire}/msbuild/{z}/{x}/{y}.png`,
+    { ...opts, opacity: .9, attribution: 'Microsoft Buildings (ODbL)' }).addTo(rf.map);
+  rf.border = L.rectangle(rb, { color: '#E8622C', weight: 2, fill: false,
+                               dashArray: '6 4' }).addTo(rf.map);
+  rf.map.fitBounds(rb, { padding: [20, 20] });
+  rf.map.options.maxBoundsViscosity = 1.0;
+  rf.map.setMaxBounds(rb);
+  rf.map.setMinZoom(rf.map.getZoom());
+  const fire = fires.find(x => x.id === rg.fire);
+  const mon = d => d.slice(0, 7);
+  $('rf-phase-before').innerHTML =
+    `灾前 <small>Before · ${fire ? mon(fire.phases.before.dates[0]) : '—'}</small>`;
+  $('rf-phase-after').innerHTML =
+    `灾后 <small>After · ${fire ? mon(fire.phases.after.dates[0]) : '—'}</small>`;
+
+  fetch(`/api/inference/${rg.id}.geojson`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(gj => {
+    if (!gj || rf.region !== rg) return;
+    const d = gj.features.filter(x => x.properties.predicted_class === 'destroyed').length;
+    $('rf-counts').textContent =
+      `推理 Inference ${gj.features.length} · 毁损 Destroyed ${d} / 未毁 Unburned ${gj.features.length - d}`;
+    rf.infer = L.geoJSON(gj, {
+      style: ft => {
+        const destroyed = ft.properties.predicted_class === 'destroyed';
+        return { color: destroyed ? '#E14B4B' : '#58B368', weight: 1.5,
+                 fillColor: destroyed ? '#E14B4B' : '#58B368', fillOpacity: .1 };
+      },
+    }).addTo(rf.map);
+  });
+
+  if (!rfPointsCache[rg.fire]) {
+    rfPointsCache[rg.fire] = fetch(`/api/points/${rg.fire}.geojson`, { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null);
+  }
+  rfPointsCache[rg.fire].then(gj => {
+    if (!gj || rf.region !== rg) return;
+    const sub = { ...gj, features: gj.features.filter(x => {
+      const [lon, lat] = x.geometry.coordinates;
+      const b = rg.bbox;
+      return lon >= b[0] && lon <= b[2] && lat >= b[1] && lat <= b[3];
+    }) };
+    rf.pts = sub;
+    rf.hasNdvi = sub.features.length > 0 &&
+      typeof sub.features[0].properties.ndvi_pre !== 'undefined';
+    $('rf-ndvi-threshold').disabled = !rf.hasNdvi;
+    $('rf-toggle-occluded').disabled = !rf.hasNdvi;
+    $('rf-ndvi-hint').hidden = rf.hasNdvi;
+    const nB = sub.features.filter(x => x.properties.bldg_cond === 'B').length;
+    $('rf-count-b').textContent = fmt(nB);
+    $('rf-count-u').textContent = fmt(sub.features.length - nB);
+    $('rf-count-occluded').textContent =
+      fmt(sub.features.filter(x => occluded(x.properties, rf.ndviTh)).length);
+    rfRebuildPoints();
+    rfRebuildCases();
+  });
+}
+
+function closeRegionFocus() {
+  document.getElementById('region-focus').classList.remove('open');
+}
+
+$('rf-back').onclick = closeRegionFocus;
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' &&
+      document.getElementById('region-focus').classList.contains('open')) {
+    closeRegionFocus();
+  }
+});
+$('rf-after-opacity').oninput = e => {
+  const v = +e.target.value;
+  if (rf.naipAfter) rf.naipAfter.setOpacity(v / 100);
+  $('rf-fader-pct').textContent = `灾前 ${100 - v}% · 灾后 ${v}%`;
+};
+['rf-toggle-points', 'rf-toggle-b', 'rf-toggle-u'].forEach(
+  id => $(id).onchange = rfRebuildPoints);
+$('rf-toggle-infer').onchange = () => {
+  const on = $('rf-toggle-infer').checked;
+  if (rf.infer) on ? rf.infer.addTo(rf.map) : rf.map.removeLayer(rf.infer);
+};
+$('rf-toggle-ms').onchange = () => {
+  const on = $('rf-toggle-ms').checked;
+  if (rf.ms) on ? rf.ms.addTo(rf.map) : rf.map.removeLayer(rf.ms);
+};
+$('rf-toggle-border').onchange = () => {
+  const on = $('rf-toggle-border').checked;
+  if (rf.border) on ? rf.border.addTo(rf.map) : rf.map.removeLayer(rf.border);
+};
+$('rf-ndvi-threshold').oninput = e => {
+  rf.ndviTh = e.target.value / 100;
+  $('rf-ndvi-readout').textContent = `≥ ${rf.ndviTh.toFixed(2)}`;
+  rfRebuildPoints();
+  if (rf.pts) $('rf-count-occluded').textContent =
+    fmt(rf.pts.features.filter(x => occluded(x.properties, rf.ndviTh)).length);
+  rfRebuildCases();
+};
+$('rf-toggle-occluded').onchange = rfRebuildPoints;
+</script>
+</body>
+</html>

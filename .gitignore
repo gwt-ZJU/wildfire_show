@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+data/webapp/tile_cache/
+data/webapp/geo/
+.pytest_cache/
