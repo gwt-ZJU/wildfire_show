@@ -199,6 +199,25 @@
     .regions-section { grid-template-columns: 1fr; }
   }
 
+  /* ---- 下方区块：全区域推理点（Camp） ---- */
+  .inferpts-section { margin: 0 14px 60px; }
+  .ip-body { display: grid; grid-template-columns: 1fr 320px; gap: 14px; margin-top: 14px; }
+  .ip-map-wrap { min-width: 0; }
+  #ip-map {
+    height: 520px; border-radius: 8px; overflow: hidden;
+    background: #0d0b0a; border: 1px solid var(--panel-edge);
+  }
+  .ip-panel { padding: 11px 14px; min-width: 0; }
+  .ip-card { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--panel-edge);
+             border-radius: 8px; background: #241f1a; }
+  .ip-card-line {
+    margin: 4px 0; display: flex; align-items: center; gap: 8px;
+    font: 400 13px var(--font-num); color: var(--muted);
+  }
+  .ip-card-line b { color: var(--text); font-weight: 500; }
+  .ip-card-line .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  @media (max-width: 900px) { .ip-body { grid-template-columns: 1fr; } }
+
   /* ---- 5km 区域聚焦视图（放大后跳转的新界面，布局对齐主窗口） ---- */
   #region-focus {
     position: fixed; inset: 14px; z-index: 2000;
@@ -421,6 +440,45 @@
     <h2>5km 区域示例 <small>5km Region Examples</small> · 模型推理轮廓 vs 微软轮廓 <small>Inference vs Microsoft</small></h2>
     <p class="hint">灾后 NAIP 底图 Post-fire NAIP · 红=毁损 red=destroyed 绿=未毁 green=unburned（推理 inference） · 蓝=微软 blue=Microsoft · 拖动限定 5km（drag limited to 5km）</p>
   </header>
+</section>
+
+<section class="inferpts-section" aria-label="全区域推理点">
+  <header class="panel regions-head">
+    <h2>全区域推理点 <small>Full-Region Inference Points · Camp</small></h2>
+    <span class="region-counts" id="ip-counts">—</span>
+    <div class="region-chips" style="margin-left:auto">
+      <button class="chip active" id="ip-phase-before">灾前 Before</button>
+      <button class="chip" id="ip-phase-after">灾后 After</button>
+      <button class="chip active" id="ip-toggle-perim">火场边界 Boundary</button>
+    </div>
+  </header>
+  <div class="ip-body">
+    <div class="ip-map-wrap"><div id="ip-map"></div></div>
+    <aside class="panel ip-panel">
+      <h2>推理点筛选 <small>Filters</small></h2>
+      <label class="layer-row"><input type="checkbox" id="ip-show-dmg" checked>
+        <span class="dot" style="background:var(--b-burned)"></span>受损 <span class="en">Damaged</span>
+        <span class="count" id="ip-n-dmg">—</span></label>
+      <label class="layer-row"><input type="checkbox" id="ip-show-int" checked>
+        <span class="dot" style="background:var(--b-unburned)"></span>完好 <span class="en">Intact</span>
+        <span class="count" id="ip-n-int">—</span></label>
+      <label class="layer-row"><input type="checkbox" id="ip-sp-train" checked>train
+        <span class="count" id="ip-n-train">—</span></label>
+      <label class="layer-row"><input type="checkbox" id="ip-sp-val" checked>val
+        <span class="count" id="ip-n-val">—</span></label>
+      <label class="layer-row"><input type="checkbox" id="ip-sp-test" checked>test
+        <span class="count" id="ip-n-test">—</span></label>
+      <div class="ndvi-row">
+        <input id="ip-score" type="range" min="40" max="100" value="40"
+               aria-label="置信度阈值">
+        <span class="count" id="ip-score-readout">≥ 0.40</span>
+      </div>
+      <p class="hint" id="ip-model-line">加载中 Loading…</p>
+      <p class="hint" id="ip-shown-line">—</p>
+      <p class="hint" id="ip-error" hidden>推理数据未找到 Inference data not found</p>
+      <div class="ip-card" id="ip-card" hidden></div>
+    </aside>
+  </div>
 </section>
 
 <div id="region-focus" role="dialog" aria-modal="true" aria-label="5km 区域聚焦视图">
@@ -765,6 +823,7 @@ window.addEventListener('resize', () => {
   map.invalidateSize();
   mini.invalidateSize();
   for (const m of regionMaps) m.invalidateSize();
+  if (ip.map) ip.map.invalidateSize();
   if (rf.map) rf.map.invalidateSize();
 });
 
@@ -876,6 +935,121 @@ function initRegions() {
   });
 }
 initRegions();
+
+/* ---- 下方区块：全区域推理点（Camp，去重后平铺数组） ---- */
+const ip = { map: null, data: null, layer: null, perim: null, naip: null, flash: null };
+const IP_SPLIT = ['train', 'val', 'test'];
+
+function ipShowCard(i) {
+  const d = ip.data;
+  const [lon, lat, label, score, spc] = d.points[i];
+  const dmg = label === 1;
+  const card = $('ip-card');
+  card.hidden = false;
+  card.innerHTML =
+    `<h2 style="margin:0 0 6px">点位详情 <small>Point detail</small></h2>` +
+    `<p class="ip-card-line"><span class="dot" style="background:${dmg ? 'var(--b-burned)' : 'var(--b-unburned)'}"></span>` +
+    `<b>${dmg ? '受损 Damaged' : '完好 Intact'}</b> · score <b>${score.toFixed(4)}</b></p>` +
+    `<p class="ip-card-line">split <b>${IP_SPLIT[spc]}</b> · id <b>${d.ids[i]}</b></p>` +
+    `<p class="ip-card-line">tile <b>${d.tiles[i] ?? '—'}</b></p>` +
+    `<p class="ip-card-line">${lon.toFixed(5)}, ${lat.toFixed(5)}</p>`;
+  // 闪烁高亮：临时白圈 1.2s 后移除
+  if (ip.flash) { clearTimeout(ip.flash.t); ip.map.removeLayer(ip.flash.m); }
+  const ring = L.circleMarker([lat, lon], {
+    radius: 7, weight: 2, color: '#EDE6DA', fillOpacity: 0,
+  }).addTo(ip.map);
+  ip.flash = { m: ring, t: setTimeout(() => {
+    ip.map.removeLayer(ring); ip.flash = null;
+  }, 1200) };
+}
+
+function ipRebuild() {
+  if (!ip.data || !ip.map) return;
+  if (ip.layer) ip.map.removeLayer(ip.layer);
+  const showD = $('ip-show-dmg').checked, showI = $('ip-show-int').checked;
+  const sp = [$('ip-sp-train').checked, $('ip-sp-val').checked, $('ip-sp-test').checked];
+  const th = +$('ip-score').value / 100;
+  const g = L.layerGroup();
+  let shown = 0;
+  for (let i = 0; i < ip.data.points.length; i++) {
+    const [lon, lat, label, score, spc] = ip.data.points[i];
+    if (!(label === 1 ? showD : showI) || !sp[spc] || score < th) continue;
+    shown++;
+    const m = L.circleMarker([lat, lon], {
+      radius: 3, weight: 0, fillOpacity: .85,
+      fillColor: label === 1 ? '#E14B4B' : '#58B368',
+    });
+    m.on('click', () => ipShowCard(i));
+    g.addLayer(m);
+  }
+  ip.layer = g.addTo(ip.map);
+  $('ip-shown-line').textContent =
+    `显示 Showing ${fmt(shown)} / ${fmt(ip.data.meta.n_dedup)} 点`;
+}
+
+function ipSetPhase(ph) {
+  if (!ip.naip) return;
+  $('ip-phase-before').classList.toggle('active', ph === 'before');
+  $('ip-phase-after').classList.toggle('active', ph === 'after');
+  ip.naip.setUrl(`/tiles/camp/${ph}/{z}/{x}/{y}.png`);
+}
+
+function initInferencePoints() {
+  fetch('/api/inference-points/camp_full.json', { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : null)
+    .then(d => {
+      if (!d) { $('ip-error').hidden = false; $('ip-model-line').hidden = true; return; }
+      ip.data = d;
+      ip.map = L.map('ip-map', { preferCanvas: true, scrollWheelZoom: true });
+      // maxBounds = 点 bbox 外扩 2%（有 1 点略出火场边界，必须用点集 bbox）
+      const b = d.bbox;
+      const dx = (b[2] - b[0]) * 0.02, dy = (b[3] - b[1]) * 0.02;
+      const bounds = L.latLngBounds([[b[1] - dy, b[0] - dx], [b[3] + dy, b[2] + dx]]);
+      ip.naip = L.tileLayer('/tiles/camp/before/{z}/{x}/{y}.png',
+        { maxNativeZoom: 19, maxZoom: 20, attribution: 'NAIP via GEE' }).addTo(ip.map);
+      ip.map.fitBounds(bounds, { padding: [10, 10] });
+      ip.map.options.maxBoundsViscosity = 1.0;
+      ip.map.setMaxBounds(bounds);
+      ip.map.setMinZoom(ip.map.getZoom());
+
+      fetch('/api/perimeters/camp.geojson', { cache: 'no-store' })
+        .then(r => r.ok ? r.json() : null).then(gj => {
+          if (!gj) return;
+          ip.perim = L.geoJSON(gj, {
+            style: { color: '#F08C3A', weight: 2, fill: false, interactive: false }
+          }).addTo(ip.map);
+        });
+
+      // 统计行（全量口径，不随筛选变）
+      let nD = 0;
+      const nSp = [0, 0, 0];
+      for (const [, , label, , spc] of d.points) { nD += label; nSp[spc]++; }
+      $('ip-n-dmg').textContent = fmt(nD);
+      $('ip-n-int').textContent = fmt(d.meta.n_dedup - nD);
+      $('ip-n-train').textContent = fmt(nSp[0]);
+      $('ip-n-val').textContent = fmt(nSp[1]);
+      $('ip-n-test').textContent = fmt(nSp[2]);
+      $('ip-counts').textContent =
+        `去重 Dedup ${fmt(d.meta.n_dedup)} / 原始 Raw ${fmt(d.meta.n_raw)} · 受损 ${fmt(nD)} / 完好 ${fmt(d.meta.n_dedup - nD)}`;
+      $('ip-model-line').textContent =
+        `${d.meta.model} · 阈值 Threshold ${d.meta.threshold}`;
+      ipRebuild();
+    });
+}
+
+['ip-show-dmg', 'ip-show-int', 'ip-sp-train', 'ip-sp-val', 'ip-sp-test']
+  .forEach(id => $(id).onchange = ipRebuild);
+// 滑块拖动只更新读数，松手（change）才重建 25k 点层
+$('ip-score').oninput = e =>
+  $('ip-score-readout').textContent = `≥ ${(e.target.value / 100).toFixed(2)}`;
+$('ip-score').onchange = ipRebuild;
+$('ip-phase-before').onclick = () => ipSetPhase('before');
+$('ip-phase-after').onclick = () => ipSetPhase('after');
+$('ip-toggle-perim').onclick = () => {
+  const on = $('ip-toggle-perim').classList.toggle('active');
+  if (ip.perim) on ? ip.perim.addTo(ip.map) : ip.map.removeLayer(ip.perim);
+};
+initInferencePoints();
 
 /* ---- 5km 区域聚焦视图（布局对齐主窗口：大图 + 右侧图册/分析） ---- */
 const rf = {

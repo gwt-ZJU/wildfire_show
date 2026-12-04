@@ -35,6 +35,7 @@ def load_ndvi_arrays(ndvi_dir: Path, fire_id: str) -> dict:
 
 def create_app(fires_doc: dict, tile_service, geo_dir: Path, static_dir: Path,
                ndvi_dir: Path | None = None, regions: list | None = None,
+               inference_points: list | None = None,
                password: str | None = None):
     from fastapi import FastAPI, HTTPException
     from fastapi.responses import FileResponse, Response
@@ -90,14 +91,16 @@ def create_app(fires_doc: dict, tile_service, geo_dir: Path, static_dir: Path,
                                 "dates": f["phases"][p]["dates"]} for p in PHASES}}
                 for f in fires_doc["fires"]]
 
-    def _geojson_response(name: str, builder):
+    def _geojson_response(name: str, builder, suffix: str = ".geojson"):
         try:
-            path = cached_geojson(geo_dir, name, builder)
+            path = cached_geojson(geo_dir, name, builder, suffix=suffix)
         except LookupError as e:
             raise HTTPException(404, str(e))
         # no-store：GeoJSON 会随数据演进变化（如 NDVI 后到），禁止浏览器启发式缓存旧响应
-        return FileResponse(path, media_type="application/geo+json",
-                            headers={"Cache-Control": "no-store"})
+        return FileResponse(
+            path,
+            media_type="application/geo+json" if suffix == ".geojson" else "application/json",
+            headers={"Cache-Control": "no-store"})
 
     @app.get("/api/points/{fire_id}.geojson")
     def api_points(fire_id: str):
@@ -143,6 +146,19 @@ def create_app(fires_doc: dict, tile_service, geo_dir: Path, static_dir: Path,
                 f"infer_{region_id}",
                 lambda: inference_geojson(region))
 
+    # ---- 全区域推理点（去重后平铺数组；注册表见 webapp/inference_points.py） ----
+    if inference_points:
+        from webapp.inference_points import load_payload
+        ip_by_key = {e["key"]: e for e in inference_points}
+
+        @app.get("/api/inference-points/{key}.json")
+        def api_inference_points(key: str):
+            entry = ip_by_key.get(key)
+            if entry is None:
+                raise HTTPException(404, f"未知推理点集 {key}")
+            return _geojson_response(
+                f"inferpts_{key}", lambda: load_payload(entry), suffix=".json")
+
     app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="static")
     return app
 
@@ -182,11 +198,13 @@ def main(argv=None) -> int:
     tile_service = TileService(CACHE_ROOT, fetch, httpx.Client(timeout=10.0))
     import os
     from webapp.regions import REGIONS
+    from webapp.inference_points import INFERENCE_POINTS
     password = args.password or os.environ.get("WEBAPP_PASSWORD")
     app = create_app(doc, tile_service, GEO_CACHE,
                      Path(__file__).resolve().parent / "static",
                      ndvi_dir=REPO_ROOT / "data/webapp/ndvi",
                      regions=REGIONS,
+                     inference_points=INFERENCE_POINTS,
                      password=password)
 
     import uvicorn

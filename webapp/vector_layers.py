@@ -55,11 +55,11 @@ def perimeter_geojson(gdf, fire_id: str) -> dict:
                       [PERIMETER_FIELDS + ["geometry"]].to_json())
 
 
-def cached_geojson(cache_dir: Path, name: str, builder) -> Path:
+def cached_geojson(cache_dir: Path, name: str, builder, suffix: str = ".geojson") -> Path:
     """not exists → builder() → 原子写；返回缓存文件路径。"""
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    path = cache_dir / f"{name}.geojson"
+    path = cache_dir / f"{name}{suffix}"
     if not path.exists():
         payload = builder()
         tmp = path.with_suffix(".tmp")
