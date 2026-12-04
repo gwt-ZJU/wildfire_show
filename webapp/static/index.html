@@ -579,9 +579,12 @@
         <label class="layer-row"><input type="checkbox" id="ipf-show-int" checked>
           <span class="dot" style="background:var(--b-unburned)"></span>推理·完好 <span class="en">Infer·Intact</span>
           <span class="count" id="ipf-n-int">—</span></label>
-        <label class="layer-row"><input type="checkbox" id="ipf-show-usgs" checked>
-          <span class="dot" style="background:#6FB7D9"></span>USGS 点·真值 <span class="en">USGS Truth</span>
-          <span class="count" id="ipf-n-usgs">—</span></label>
+        <label class="layer-row"><input type="checkbox" id="ipf-show-usgs-b" checked>
+          <span style="color:#6FB7D9; font-size:15px; flex:none; line-height:1">★</span>USGS·烧毁 <span class="en">Burned</span>
+          <span class="count" id="ipf-n-usgs-b">—</span></label>
+        <label class="layer-row"><input type="checkbox" id="ipf-show-usgs-u" checked>
+          <span style="color:#6FB7D9; font-size:14px; flex:none; line-height:1">▲</span>USGS·未烧 <span class="en">Unburned</span>
+          <span class="count" id="ipf-n-usgs-u">—</span></label>
         <label class="layer-row"><input type="checkbox" id="ipf-toggle-perim" checked>
           <span class="dot" style="background:transparent; box-shadow: inset 0 0 0 2px var(--b-perim)"></span>火场边界 <span class="en">Boundary</span>
         </label>
@@ -608,7 +611,7 @@
       <section class="panel cases-panel" aria-label="点位详情">
         <h2>点位详情 <small>Point detail</small></h2>
         <div class="ip-card" id="ipf-card" hidden style="margin-top:0"></div>
-        <p class="hint" id="ipf-card-hint">点击推理点（红/绿）查看详情，点击 USGS 点（蓝）弹窗 Click a point</p>
+        <p class="hint" id="ipf-card-hint">点击推理点（红/绿圆点）查看详情；USGS 真值 ★烧毁 ▲未烧 点击弹窗 Click a point</p>
       </section>
     </div>
   </div>
@@ -1322,6 +1325,36 @@ $('rf-ndvi-threshold').oninput = e => {
 $('rf-toggle-occluded').onchange = rfRebuildPoints;
 
 /* ---- 全区域推理点聚焦视图（放大：全屏大图 + 筛选 + USGS 真值对照） ---- */
+/* USGS 真值符号（canvas 自定义路径）：烧毁=★五角星 未烧=▲三角形（蓝），与推理红/绿圆点双重区分 */
+const StarMarker = L.CircleMarker.extend({
+  _updatePath() {
+    const p = this._point, r = Math.max(Math.round(this._radius), 1);
+    const ctx = this._renderer._ctx;
+    ctx.beginPath();
+    for (let k = 0; k < 10; k++) {
+      const ang = -Math.PI / 2 + k * Math.PI / 5;
+      const rr = k % 2 === 0 ? r : r * 0.4;
+      const x = p.x + rr * Math.cos(ang), y = p.y + rr * Math.sin(ang);
+      k === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    this._renderer._fillStroke(ctx, this);
+  },
+});
+const TriMarker = L.CircleMarker.extend({
+  _updatePath() {
+    const p = this._point, r = Math.max(Math.round(this._radius), 1);
+    const ctx = this._renderer._ctx;
+    ctx.beginPath();
+    for (let k = 0; k < 3; k++) {
+      const ang = -Math.PI / 2 + k * 2 * Math.PI / 3;
+      const x = p.x + r * Math.cos(ang), y = p.y + r * Math.sin(ang);
+      k === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    this._renderer._fillStroke(ctx, this);
+  },
+});
 const ipf = { map: null, naip: null, perim: null, layer: null,
               usgsB: null, usgsU: null, flash: null };
 
@@ -1373,10 +1406,9 @@ function ipfRebuild() {
 
 function ipfApplyUsgs() {
   if (!ipf.map) return;
-  const on = $('ipf-show-usgs').checked;
-  for (const lyr of [ipf.usgsB, ipf.usgsU]) {
-    if (lyr) on ? lyr.addTo(ipf.map) : ipf.map.removeLayer(lyr);
-  }
+  const b = $('ipf-show-usgs-b').checked, u = $('ipf-show-usgs-u').checked;
+  if (ipf.usgsB) b ? ipf.usgsB.addTo(ipf.map) : ipf.map.removeLayer(ipf.usgsB);
+  if (ipf.usgsU) u ? ipf.usgsU.addTo(ipf.map) : ipf.map.removeLayer(ipf.usgsU);
 }
 
 function ipfSetPhase(ph) {
@@ -1415,18 +1447,23 @@ function openIpFocus() {
     }
     rfPointsCache.camp.then(gj => {
       if (!gj) return;
-      const mk = {
-        pointToLayer: (f, latlng) => L.circleMarker(latlng, {
-          radius: 3.5, weight: 1, color: '#EDE6DA',
-          fillOpacity: .9, fillColor: '#6FB7D9',
-        }),
-        onEachFeature: (f, lyr) => lyr.bindPopup(() => pointPopup(f)),
+      // 烧毁=★ 未烧=▲（蓝色系=真值），白描边保证暗色底图上可读
+      const symOpts = {
+        radius: 4, weight: 1, color: '#EDE6DA',
+        fillOpacity: .9, fillColor: '#6FB7D9',
       };
       const pick = c => ({ ...gj, features: gj.features.filter(
         f => f.properties.bldg_cond === c) });
-      ipf.usgsB = L.geoJSON(pick('B'), mk);
-      ipf.usgsU = L.geoJSON(pick('U'), mk);
-      $('ipf-n-usgs').textContent = fmt(gj.features.length);
+      ipf.usgsB = L.geoJSON(pick('B'), {
+        pointToLayer: (f, latlng) => new StarMarker(latlng, symOpts),
+        onEachFeature: (f, lyr) => lyr.bindPopup(() => pointPopup(f)),
+      });
+      ipf.usgsU = L.geoJSON(pick('U'), {
+        pointToLayer: (f, latlng) => new TriMarker(latlng, symOpts),
+        onEachFeature: (f, lyr) => lyr.bindPopup(() => pointPopup(f)),
+      });
+      $('ipf-n-usgs-b').textContent = fmt(pick('B').features.length);
+      $('ipf-n-usgs-u').textContent = fmt(pick('U').features.length);
       ipfApplyUsgs();
     });
   }
@@ -1442,7 +1479,7 @@ function openIpFocus() {
   $('ipf-n-val').textContent = fmt(nSp[1]);
   $('ipf-n-test').textContent = fmt(nSp[2]);
   $('ipf-counts').textContent =
-    `推理 Inference ${fmt(ip.data.meta.n_dedup)}（红/绿）· USGS 真值 Truth（蓝）`;
+    `推理 Inference ${fmt(ip.data.meta.n_dedup)}（●红/绿）· USGS 真值 Truth（★烧毁 ▲未烧）`;
   $('ipf-card').hidden = true;
   $('ipf-card-hint').hidden = false;
   ipfRebuild();
@@ -1465,7 +1502,7 @@ $('ipf-toggle-perim').onclick = () => {
   const on = $('ipf-toggle-perim').classList.toggle('active');
   if (ipf.perim) on ? ipf.perim.addTo(ipf.map) : ipf.map.removeLayer(ipf.perim);
 };
-$('ipf-show-usgs').onchange = ipfApplyUsgs;
+['ipf-show-usgs-b', 'ipf-show-usgs-u'].forEach(id => $(id).onchange = ipfApplyUsgs);
 </script>
 </body>
 </html>
