@@ -1356,7 +1356,7 @@ const TriMarker = L.CircleMarker.extend({
   },
 });
 const ipf = { map: null, naip: null, perim: null, layer: null,
-              usgsB: null, usgsU: null, flash: null };
+              usgsB: null, usgsU: null, usgsRenderer: null, flash: null };
 
 function ipfShowCard(i) {
   const d = ip.data;
@@ -1433,6 +1433,11 @@ function openIpFocus() {
     ipf.map.options.maxBoundsViscosity = 1.0;
     ipf.map.setMaxBounds(bounds);
     ipf.map.setMinZoom(ipf.map.getZoom());
+    // 层序：USGS 真值放独立低层 pane（350 < overlayPane 400），
+    // 推理点走默认渲染器必然叠在其上——与标记创建先后无关（DOM 层叠保证）
+    ipf.map.createPane('usgsPane');
+    ipf.map.getPane('usgsPane').style.zIndex = '350';
+    ipf.usgsRenderer = L.canvas({ pane: 'usgsPane' });
     fetch('/api/perimeters/camp.geojson', { cache: 'no-store' })
       .then(r => r.ok ? r.json() : null).then(gj => {
         if (!gj) return;
@@ -1447,10 +1452,11 @@ function openIpFocus() {
     }
     rfPointsCache.camp.then(gj => {
       if (!gj) return;
-      // 烧毁=★ 未烧=▲（蓝色系=真值），白描边保证暗色底图上可读
+      // 烧毁=★ 未烧=▲（蓝色系=真值），白描边保证暗色底图上可读；走低层 pane 渲染器
       const symOpts = {
         radius: 7, weight: 1.5, color: '#EDE6DA',
         fillOpacity: .9, fillColor: '#6FB7D9',
+        renderer: ipf.usgsRenderer,
       };
       const pick = c => ({ ...gj, features: gj.features.filter(
         f => f.properties.bldg_cond === c) });
