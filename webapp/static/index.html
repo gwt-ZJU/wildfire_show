@@ -580,10 +580,10 @@
           <span class="dot" style="background:var(--b-unburned)"></span>推理·完好 <span class="en">Infer·Intact</span>
           <span class="count" id="ipf-n-int">—</span></label>
         <label class="layer-row"><input type="checkbox" id="ipf-show-usgs-b" checked>
-          <span style="color:#6FB7D9; font-size:15px; flex:none; line-height:1">★</span>USGS·烧毁 <span class="en">Burned</span>
+          <span style="color:#6FB7D9; font-size:19px; flex:none; line-height:1">★</span>USGS·烧毁 <span class="en">Burned</span>
           <span class="count" id="ipf-n-usgs-b">—</span></label>
         <label class="layer-row"><input type="checkbox" id="ipf-show-usgs-u" checked>
-          <span style="color:#6FB7D9; font-size:14px; flex:none; line-height:1">▲</span>USGS·未烧 <span class="en">Unburned</span>
+          <span style="color:#6FB7D9; font-size:17px; flex:none; line-height:1">▲</span>USGS·未烧 <span class="en">Unburned</span>
           <span class="count" id="ipf-n-usgs-u">—</span></label>
         <label class="layer-row"><input type="checkbox" id="ipf-toggle-perim" checked>
           <span class="dot" style="background:transparent; box-shadow: inset 0 0 0 2px var(--b-perim)"></span>火场边界 <span class="en">Boundary</span>
@@ -1449,7 +1449,7 @@ function openIpFocus() {
       if (!gj) return;
       // 烧毁=★ 未烧=▲（蓝色系=真值），白描边保证暗色底图上可读
       const symOpts = {
-        radius: 4, weight: 1, color: '#EDE6DA',
+        radius: 7, weight: 1.5, color: '#EDE6DA',
         fillOpacity: .9, fillColor: '#6FB7D9',
       };
       const pick = c => ({ ...gj, features: gj.features.filter(
