@@ -218,6 +218,24 @@
   .ip-card-line .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
   @media (max-width: 900px) { .ip-body { grid-template-columns: 1fr; } }
 
+  /* ---- 全区域推理点聚焦视图（放大后的全屏界面，布局对齐 region-focus） ---- */
+  #ip-focus {
+    position: fixed; inset: 14px; z-index: 2000;
+    display: none; flex-direction: column;
+    background: #100E0C; border: 1px solid #2a251f; border-radius: 14px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, .6);
+  }
+  #ip-focus.open { display: flex; }
+  .ipf-top {
+    flex: none; display: flex; align-items: baseline; gap: 14px;
+    padding: 12px 16px; border-bottom: 1px solid var(--panel-edge);
+  }
+  .ipf-top h2 { margin: 0; font-size: 17px; font-weight: 600; }
+  .ipf-top h2 small { font-weight: 400; margin-left: 6px; color: var(--muted); }
+  .ipf-body { flex: 1; display: flex; min-height: 0; }
+  #ipf-map-wrap { flex: 1 1 auto; position: relative; min-width: 0; }
+  #ipf-map { position: absolute; inset: 0; background: #100E0C; }
+
   /* ---- 5km 区域聚焦视图（放大后跳转的新界面，布局对齐主窗口） ---- */
   #region-focus {
     position: fixed; inset: 14px; z-index: 2000;
@@ -450,6 +468,7 @@
       <button class="chip active" id="ip-phase-before">灾前 Before</button>
       <button class="chip" id="ip-phase-after">灾后 After</button>
       <button class="chip active" id="ip-toggle-perim">火场边界 Boundary</button>
+      <button class="chip" id="ip-expand">放大 Expand</button>
     </div>
   </header>
   <div class="ip-body">
@@ -538,6 +557,58 @@
         <h2>树冠下案例 <small>Under-canopy cases · Pre-fire · click to locate</small></h2>
         <div class="cases-grid" id="rf-cases-grid"></div>
         <p class="hint" id="rf-cases-hint" hidden>当前阈值下无树冠下点位（No occluded points at this threshold）</p>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div id="ip-focus" role="dialog" aria-modal="true" aria-label="全区域推理点聚焦视图">
+  <div class="ipf-top">
+    <button class="chip" id="ipf-back">← 返回 <span class="en">Back</span></button>
+    <h2>全区域推理点 · Camp <small>Full-Region Inference Points</small></h2>
+    <span class="region-counts" id="ipf-counts">—</span>
+  </div>
+  <div class="ipf-body">
+    <div id="ipf-map-wrap"><div id="ipf-map"></div></div>
+    <div class="side side-right">
+      <section class="panel layers-panel" aria-label="图层">
+        <h2>图层 <small>Layers</small></h2>
+        <label class="layer-row"><input type="checkbox" id="ipf-show-dmg" checked>
+          <span class="dot" style="background:var(--b-burned)"></span>推理·受损 <span class="en">Infer·Damaged</span>
+          <span class="count" id="ipf-n-dmg">—</span></label>
+        <label class="layer-row"><input type="checkbox" id="ipf-show-int" checked>
+          <span class="dot" style="background:var(--b-unburned)"></span>推理·完好 <span class="en">Infer·Intact</span>
+          <span class="count" id="ipf-n-int">—</span></label>
+        <label class="layer-row"><input type="checkbox" id="ipf-show-usgs" checked>
+          <span class="dot" style="background:#6FB7D9"></span>USGS 点·真值 <span class="en">USGS Truth</span>
+          <span class="count" id="ipf-n-usgs">—</span></label>
+        <label class="layer-row"><input type="checkbox" id="ipf-toggle-perim" checked>
+          <span class="dot" style="background:transparent; box-shadow: inset 0 0 0 2px var(--b-perim)"></span>火场边界 <span class="en">Boundary</span>
+        </label>
+        <div class="region-chips" style="margin-top:8px">
+          <button class="chip active" id="ipf-phase-before">灾前 Before</button>
+          <button class="chip" id="ipf-phase-after">灾后 After</button>
+        </div>
+      </section>
+      <section class="panel occlusion-panel" aria-label="推理点筛选">
+        <h2>筛选 <small>Filters</small></h2>
+        <label class="layer-row"><input type="checkbox" id="ipf-sp-train" checked>train
+          <span class="count" id="ipf-n-train">—</span></label>
+        <label class="layer-row"><input type="checkbox" id="ipf-sp-val" checked>val
+          <span class="count" id="ipf-n-val">—</span></label>
+        <label class="layer-row"><input type="checkbox" id="ipf-sp-test" checked>test
+          <span class="count" id="ipf-n-test">—</span></label>
+        <div class="ndvi-row">
+          <input id="ipf-score" type="range" min="40" max="100" value="40"
+                 aria-label="置信度阈值">
+          <span class="count" id="ipf-score-readout">≥ 0.40</span>
+        </div>
+        <p class="hint" id="ipf-shown-line">—</p>
+      </section>
+      <section class="panel cases-panel" aria-label="点位详情">
+        <h2>点位详情 <small>Point detail</small></h2>
+        <div class="ip-card" id="ipf-card" hidden style="margin-top:0"></div>
+        <p class="hint" id="ipf-card-hint">点击推理点（红/绿）查看详情，点击 USGS 点（蓝）弹窗 Click a point</p>
       </section>
     </div>
   </div>
@@ -825,6 +896,7 @@ window.addEventListener('resize', () => {
   for (const m of regionMaps) m.invalidateSize();
   if (ip.map) ip.map.invalidateSize();
   if (rf.map) rf.map.invalidateSize();
+  if (ipf.map) ipf.map.invalidateSize();
 });
 
 /* ---- 下方：5km 区域示例卡片（推理轮廓 vs 微软轮廓） ---- */
@@ -1213,9 +1285,11 @@ function closeRegionFocus() {
 
 $('rf-back').onclick = closeRegionFocus;
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' &&
-      document.getElementById('region-focus').classList.contains('open')) {
-    closeRegionFocus();
+  if (e.key === 'Escape') {
+    if (document.getElementById('ip-focus').classList.contains('open')) closeIpFocus();
+    else if (document.getElementById('region-focus').classList.contains('open')) {
+      closeRegionFocus();
+    }
   }
 });
 $('rf-after-opacity').oninput = e => {
@@ -1246,6 +1320,152 @@ $('rf-ndvi-threshold').oninput = e => {
   rfRebuildCases();
 };
 $('rf-toggle-occluded').onchange = rfRebuildPoints;
+
+/* ---- 全区域推理点聚焦视图（放大：全屏大图 + 筛选 + USGS 真值对照） ---- */
+const ipf = { map: null, naip: null, perim: null, layer: null,
+              usgsB: null, usgsU: null, flash: null };
+
+function ipfShowCard(i) {
+  const d = ip.data;
+  const [lon, lat, label, score, spc] = d.points[i];
+  const dmg = label === 1;
+  const card = $('ipf-card');
+  card.hidden = false;
+  $('ipf-card-hint').hidden = true;
+  card.innerHTML =
+    `<p class="ip-card-line"><span class="dot" style="background:${dmg ? 'var(--b-burned)' : 'var(--b-unburned)'}"></span>` +
+    `<b>${dmg ? '受损 Damaged' : '完好 Intact'}</b> · score <b>${score.toFixed(4)}</b></p>` +
+    `<p class="ip-card-line">split <b>${IP_SPLIT[spc]}</b> · id <b>${d.ids[i]}</b></p>` +
+    `<p class="ip-card-line">tile <b>${d.tiles[i] ?? '—'}</b></p>` +
+    `<p class="ip-card-line">${lon.toFixed(5)}, ${lat.toFixed(5)}</p>`;
+  if (ipf.flash) { clearTimeout(ipf.flash.t); ipf.map.removeLayer(ipf.flash.m); }
+  const ring = L.circleMarker([lat, lon], {
+    radius: 8, weight: 2, color: '#EDE6DA', fillOpacity: 0,
+  }).addTo(ipf.map);
+  ipf.flash = { m: ring, t: setTimeout(() => {
+    ipf.map.removeLayer(ring); ipf.flash = null;
+  }, 1200) };
+}
+
+function ipfRebuild() {
+  if (!ip.data || !ipf.map) return;
+  if (ipf.layer) ipf.map.removeLayer(ipf.layer);
+  const showD = $('ipf-show-dmg').checked, showI = $('ipf-show-int').checked;
+  const sp = [$('ipf-sp-train').checked, $('ipf-sp-val').checked, $('ipf-sp-test').checked];
+  const th = +$('ipf-score').value / 100;
+  const g = L.layerGroup();
+  let shown = 0;
+  for (let i = 0; i < ip.data.points.length; i++) {
+    const [lon, lat, label, score, spc] = ip.data.points[i];
+    if (!(label === 1 ? showD : showI) || !sp[spc] || score < th) continue;
+    shown++;
+    const m = L.circleMarker([lat, lon], {
+      radius: 3, weight: 0, fillOpacity: .85,
+      fillColor: label === 1 ? '#E14B4B' : '#58B368',
+    });
+    m.on('click', () => ipfShowCard(i));
+    g.addLayer(m);
+  }
+  ipf.layer = g.addTo(ipf.map);
+  $('ipf-shown-line').textContent =
+    `显示 Showing ${fmt(shown)} / ${fmt(ip.data.meta.n_dedup)} 点`;
+}
+
+function ipfApplyUsgs() {
+  if (!ipf.map) return;
+  const on = $('ipf-show-usgs').checked;
+  for (const lyr of [ipf.usgsB, ipf.usgsU]) {
+    if (lyr) on ? lyr.addTo(ipf.map) : ipf.map.removeLayer(lyr);
+  }
+}
+
+function ipfSetPhase(ph) {
+  if (!ipf.naip) return;
+  $('ipf-phase-before').classList.toggle('active', ph === 'before');
+  $('ipf-phase-after').classList.toggle('active', ph === 'after');
+  ipf.naip.setUrl(`/tiles/camp/${ph}/{z}/{x}/{y}.png`);
+}
+
+function openIpFocus() {
+  if (!ip.data) return;  // 数据未加载完成
+  document.getElementById('ip-focus').classList.add('open');
+  if (!ipf.map) {
+    ipf.map = L.map('ipf-map', { preferCanvas: true, scrollWheelZoom: true });
+    // 与小图同一钳制边界（点 bbox 外扩 2%）
+    const b = ip.data.bbox;
+    const dx = (b[2] - b[0]) * 0.02, dy = (b[3] - b[1]) * 0.02;
+    const bounds = L.latLngBounds([[b[1] - dy, b[0] - dx], [b[3] + dy, b[2] + dx]]);
+    ipf.naip = L.tileLayer('/tiles/camp/before/{z}/{x}/{y}.png',
+      { maxNativeZoom: 19, maxZoom: 20, attribution: 'NAIP via GEE' }).addTo(ipf.map);
+    ipf.map.fitBounds(bounds, { padding: [20, 20] });
+    ipf.map.options.maxBoundsViscosity = 1.0;
+    ipf.map.setMaxBounds(bounds);
+    ipf.map.setMinZoom(ipf.map.getZoom());
+    fetch('/api/perimeters/camp.geojson', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null).then(gj => {
+        if (!gj) return;
+        ipf.perim = L.geoJSON(gj, {
+          style: { color: '#F08C3A', weight: 2, fill: false, interactive: false }
+        }).addTo(ipf.map);
+      });
+    // USGS 真值点（蓝）与推理点（红/绿）同图对照；复用 rf 的点位请求缓存
+    if (!rfPointsCache.camp) {
+      rfPointsCache.camp = fetch('/api/points/camp.geojson', { cache: 'no-store' })
+        .then(r => r.ok ? r.json() : null);
+    }
+    rfPointsCache.camp.then(gj => {
+      if (!gj) return;
+      const mk = {
+        pointToLayer: (f, latlng) => L.circleMarker(latlng, {
+          radius: 3.5, weight: 1, color: '#EDE6DA',
+          fillOpacity: .9, fillColor: '#6FB7D9',
+        }),
+        onEachFeature: (f, lyr) => lyr.bindPopup(() => pointPopup(f)),
+      };
+      const pick = c => ({ ...gj, features: gj.features.filter(
+        f => f.properties.bldg_cond === c) });
+      ipf.usgsB = L.geoJSON(pick('B'), mk);
+      ipf.usgsU = L.geoJSON(pick('U'), mk);
+      $('ipf-n-usgs').textContent = fmt(gj.features.length);
+      ipfApplyUsgs();
+    });
+  }
+  ipf.map.invalidateSize();
+  // 与小图同步当前底图相位
+  ipfSetPhase($('ip-phase-before').classList.contains('active') ? 'before' : 'after');
+  // 图例计数（全量口径）
+  let nD = 0; const nSp = [0, 0, 0];
+  for (const [, , label, , spc] of ip.data.points) { nD += label; nSp[spc]++; }
+  $('ipf-n-dmg').textContent = fmt(nD);
+  $('ipf-n-int').textContent = fmt(ip.data.meta.n_dedup - nD);
+  $('ipf-n-train').textContent = fmt(nSp[0]);
+  $('ipf-n-val').textContent = fmt(nSp[1]);
+  $('ipf-n-test').textContent = fmt(nSp[2]);
+  $('ipf-counts').textContent =
+    `推理 Inference ${fmt(ip.data.meta.n_dedup)}（红/绿）· USGS 真值 Truth（蓝）`;
+  $('ipf-card').hidden = true;
+  $('ipf-card-hint').hidden = false;
+  ipfRebuild();
+}
+
+function closeIpFocus() {
+  document.getElementById('ip-focus').classList.remove('open');
+}
+
+$('ip-expand').onclick = openIpFocus;
+$('ipf-back').onclick = closeIpFocus;
+['ipf-show-dmg', 'ipf-show-int', 'ipf-sp-train', 'ipf-sp-val', 'ipf-sp-test']
+  .forEach(id => $(id).onchange = ipfRebuild);
+$('ipf-score').oninput = e =>
+  $('ipf-score-readout').textContent = `≥ ${(e.target.value / 100).toFixed(2)}`;
+$('ipf-score').onchange = ipfRebuild;
+$('ipf-phase-before').onclick = () => ipfSetPhase('before');
+$('ipf-phase-after').onclick = () => ipfSetPhase('after');
+$('ipf-toggle-perim').onclick = () => {
+  const on = $('ipf-toggle-perim').classList.toggle('active');
+  if (ipf.perim) on ? ipf.perim.addTo(ipf.map) : ipf.map.removeLayer(ipf.perim);
+};
+$('ipf-show-usgs').onchange = ipfApplyUsgs;
 </script>
 </body>
 </html>
